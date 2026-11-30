@@ -376,6 +376,17 @@
           <h3 class="text-h6 mb-2">
             {{ t('assignGoals.assignGoalsFor') }} ({{ selectedOrder && selectedOrder.caseName || t('assignGoals.noOrderSelected') }})
           </h3>
+          <v-select
+            v-if="selectedOrderMonthOptions.length > 1"
+            v-model="assignmentMonthKey"
+            :items="selectedOrderMonthOptions"
+            item-title="title"
+            item-value="value"
+            :label="t('assignGoals.assignmentMonth')"
+            density="compact"
+            hide-details
+            class="mb-2"
+          />
           <v-alert
             v-if="selectedOrder"
             type="info"
@@ -389,6 +400,12 @@
             <div>
               {{ t('assignGoals.campaignWorkRemaining', {
                 amount: formatStatNumber(selectedOrderCampaignRemaining),
+                unit: selectedOrderUnitLabel,
+              }) }}
+            </div>
+            <div v-if="selectedOrderMonthOptions.length > 1">
+              {{ t('assignGoals.remainingForLaterMonths', {
+                amount: formatStatNumber(selectedOrderRemainingForLaterMonths),
                 unit: selectedOrderUnitLabel,
               }) }}
             </div>
@@ -433,10 +450,10 @@
                 <v-col cols="12" md="7" class="pa-4">
                   <div class="text-caption mb-1 text-grey">
                     {{ t('assignGoals.thisMonth') }}
-                    <span v-if="currentMonthLabel">({{ currentMonthLabel }})</span>
+                    <span v-if="assignmentMonthLabel">({{ assignmentMonthLabel }})</span>
                   </div>
                   <div class="mb-2">
-                    {{ formatStatNumber(agent.completedUnitsForThisOrder ?? 0) }}/{{ formatStatNumber(agent.monthGoalForDisplay ?? agent.goalForThisOrder) }} {{ t('assignGoals.totalGoals') }}
+                    {{ formatStatNumber(agent.completedUnitsForThisOrder ?? 0) }}/{{ formatStatNumber(agent.goalForThisOrder) }} {{ t('assignGoals.totalGoals') }}
                   </div>
 
                   <div class="text-caption mb-1 text-grey">{{ t('assignGoals.otherOrders') }}</div>
@@ -652,6 +669,7 @@ import { useI18n } from 'vue-i18n'
 import { goToNextMonth, goToPreviousMonth, formattedDateRange, isCurrentMonth, getMonthWeeks } from '@/js/dateUtils';
 import {
   getStoredAgentGoal,
+  getStoredAgentGoalForMonth,
   getStoredAgentRate,
   isAgentAssignedToOrder,
   getCampaignGoalUnits,
@@ -670,6 +688,9 @@ import {
   orderSpansMultipleMonths,
   getCompletedUnitsBeforeMonthKey,
   groupOrderCampaignsForMonthView,
+  getOrderMonths,
+  getScaledAgentGoalForMonth,
+  getUnplannedCampaignUnits,
 } from '@/js/orderAuthority.js'
 import DateHeader from '@/components/DateHeader.vue';
 import OrderForm from '@/components/orders/OrderForm.vue';
@@ -709,6 +730,8 @@ const agentForm = ref(null);
 const caseForm = ref(null);
 const selectedOrder = ref(null)
 const selectedOrderId = ref(null)
+const assignmentMonthKey = ref('')
+const skippingAssignmentMonthSwap = ref(false)
 const rightPanelLoading = ref(false)
 const isEditMode = ref(false);
 const statusUpdatingId = ref(null)
@@ -1147,17 +1170,87 @@ const currentMonthLabel = computed(() => {
   return start.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
 })
 
+function formatMonthKeyLabel(monthKey) {
+  const key = String(monthKey || '').slice(0, 7)
+  if (key.length < 7) return ''
+  const [year, month] = key.split('-').map(Number)
+  if (!year || !month) return key
+  return new Date(year, month - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
+}
+
+const selectedOrderMonthOptions = computed(() => {
+  const ord = selectedOrder.value
+  if (!ord) return []
+  return (getOrderMonths(ord) || []).map((m) => ({
+    title: formatMonthKeyLabel(m.monthKey),
+    value: m.monthKey,
+  }))
+})
+
+const assignmentMonthLabel = computed(() => {
+  if (selectedOrderMonthOptions.value.length > 1 && assignmentMonthKey.value) {
+    return formatMonthKeyLabel(assignmentMonthKey.value)
+  }
+  return currentMonthLabel.value
+})
+
+function defaultAssignmentMonthKey(order) {
+  const keys = (getOrderMonths(order) || []).map((m) => m.monthKey)
+  if (keys.includes(currentMonthKey.value)) return currentMonthKey.value
+  return keys[0] || currentMonthKey.value || ''
+}
+
+function liveGoalsByAgent(order) {
+  const summary = order?.agentSummary || []
+  return Object.fromEntries(
+    summary.map((a) => [String(a.id), Number(a.goalForThisOrder) || 0])
+  )
+}
+
+function flushAssignmentMonthGoals(fromKey) {
+  const ord = selectedOrder.value
+  const key = String(fromKey || '').slice(0, 7)
+  if (!ord || !key || !ord.agentSummary?.length) return
+  ord.monthlyAgentGoals = {
+    ...(ord.monthlyAgentGoals || {}),
+    [key]: liveGoalsByAgent(ord),
+  }
+}
+
+function applyAssignmentMonthToSummary(toKey) {
+  const ord = selectedOrder.value
+  const key = String(toKey || '').slice(0, 7)
+  if (!ord?.agentSummary?.length || !key) return
+  const logs = dailyLogs.value || []
+  for (const agent of ord.agentSummary) {
+    const explicit = getStoredAgentGoalForMonth(ord, agent.id, key)
+    agent.goalForThisOrder = explicit != null
+      ? explicit
+      : getScaledAgentGoalForMonth(ord, agent.id, logs, key)
+    const view = getCampaignMonthView(ord, logs, key, agent.id)
+    agent.completedUnitsForThisOrder = Number(view.myUnits) || 0
+    agent.monthGoalForDisplay = Number(view.myGoal) || 0
+  }
+}
+
+watch(assignmentMonthKey, (next, prev) => {
+  if (skippingAssignmentMonthSwap.value) return
+  if (!selectedOrder.value) return
+  if (prev) flushAssignmentMonthGoals(prev)
+  applyAssignmentMonthToSummary(next)
+})
+
 const orderHeaders = computed(() => [
   { title: '', key: 'select', sortable: false, width: '76px' },
   { title: t('assignGoals.tableHeaders.caseName'), key: 'caseName', minWidth: '180px' },
   { title: t('assignGoals.tableHeaders.totalGoals'), key: 'monthlyGoal' },
+  { title: t('assignGoals.tableHeaders.goalsDistributed'), key: 'goalsDistributed', sortable: false },
+  { title: t('assignGoals.tableHeaders.goalsRemaining'), key: 'goalsRemaining', sortable: false },
   { title: t('assignGoals.tableHeaders.campaignGoal'), key: 'campaignGoal', sortable: false },
   { title: t('assignGoals.tableHeaders.campaignEstimatedRevenue'), key: 'campaignEstimatedRevenue', sortable: false },
   { title: t('assignGoals.tableHeaders.fees'), key: 'fees', sortable: false },
   { title: t('assignGoals.tableHeaders.monthlyRevenue'), key: 'monthlyRevenue', sortable: false },
   { title: t('assignGoals.tableHeaders.totalMonthRevenue'), key: 'totalMonthRevenue', sortable: false },
-  { title: t('assignGoals.tableHeaders.goalsDistributed'), key: 'goalsDistributed', sortable: false },
-  { title: t('assignGoals.tableHeaders.goalsRemaining'), key: 'goalsRemaining', sortable: false },
   { title: t('assignGoals.tableHeaders.priceUnit'), key: 'caseUnit' },
   { title: t('assignGoals.tableHeaders.edit'), key: 'edit', sortable: false },
   { title: t('assignGoals.tableHeaders.copy'), key: 'copy', sortable: false },
@@ -1190,7 +1283,8 @@ const hasGoalChanges = computed(() => {
 
   return ord.agentSummary.some(a => {
     const newGoal = Number(a.goalForThisOrder) || 0;
-    const oldGoal = Number(getStoredAgentGoal(ord, a.id)) || 0;
+    const monthGoal = getStoredAgentGoalForMonth(ord, a.id, assignmentMonthKey.value)
+    const oldGoal = monthGoal != null ? monthGoal : (Number(getStoredAgentGoal(ord, a.id)) || 0);
     const newRate = Number(a.rateForThisOrder) || 0;
     const oldRate = Number(getStoredAgentRate(ord, a.id)) || 0;
     return newGoal !== oldGoal || newRate !== oldRate;
@@ -1201,7 +1295,8 @@ const hasGoalChanges = computed(() => {
 const selectedOrderRemainingGoals = computed(() => {
   const ord = selectedOrder.value;
   if (!ord) return 0;
-  const total = getAssignableGoalCapForOrder(ord);
+  const monthKey = assignmentMonthKey.value || currentMonthKey.value
+  const total = getAssignableGoalCapForOrder(ord, monthKey);
   let distributed = 0;
   if (ord.agentSummary?.length) {
     distributed = ord.agentSummary.reduce((sum, a) => sum + (Number(a.goalForThisOrder) || 0), 0);
@@ -1210,6 +1305,16 @@ const selectedOrderRemainingGoals = computed(() => {
   }
   return Math.max(0, total - distributed);
 });
+
+const selectedOrderRemainingForLaterMonths = computed(() => {
+  const ord = selectedOrder.value
+  if (!ord) return 0
+  return getUnplannedCampaignUnits(
+    ord,
+    assignmentMonthKey.value,
+    liveGoalsByAgent(ord)
+  )
+})
 
 const selectedOrderCampaignRemaining = computed(() => {
   const ord = selectedOrder.value
@@ -1664,12 +1769,12 @@ const getRemainingGoals = (order) => {
   return Math.max(0, total - distributed)
 }
 
-function getAssignableGoalCapForOrder(order) {
+function getAssignableGoalCapForOrder(order, monthKey = currentMonthKey.value) {
   return getAssignableGoalCap(
     order,
     dailyLogs.value || [],
     getDisplayGoal(order),
-    currentMonthKey.value
+    monthKey
   )
 }
 
@@ -1894,22 +1999,11 @@ function getTotalCompletedUpToMonth(monthlyBreakdown, upToMonthKey) {
 
 function getCampaignGoalDisplay(order) {
   const logs = dailyLogs.value || []
-  const range = currentDateRange.value
-  const view = getCampaignMonthView(order, logs, monthKeyFromDateRange(range))
-  const breakdown = view.monthlyBreakdown || order.monthlyBreakdown
-
-  let current = 0
-  if (Array.isArray(breakdown) && breakdown.length) {
-    current = breakdown.reduce(
-      (sum, m) => sum + (Number(m.quantityCompleted) || 0),
-      0
-    )
-  } else {
-    current = completedUnitsForOrderInDateRange(order, logs, range)
-  }
-
-  const campaignGoal = getDisplayGoal(order)
-  return `${current}/${campaignGoal}`
+  const view = getCampaignMonthView(order, logs, currentMonthKey.value)
+  const campaignGoal = Number(view.campaignGoal) || getDisplayGoal(order)
+  const remaining = Number(view.campaignRemaining) || 0
+  const current = Math.max(0, roundTo2Decimals(campaignGoal - remaining))
+  return `${formatStatNumber(current)}/${formatStatNumber(campaignGoal)}/${formatStatNumber(remaining)}`
 }
 
 // Monthly revenue for the currently viewed month: month goal units × price.
@@ -1926,6 +2020,9 @@ const selectOrder = async (order, event) => {
 
   selectedOrderId.value = item._id;
   selectedOrder.value = item;
+  skippingAssignmentMonthSwap.value = true
+  assignmentMonthKey.value = defaultAssignmentMonthKey(item)
+  skippingAssignmentMonthSwap.value = false
   rightPanelLoading.value = true;
 
   console.log('Selected order:', item);
@@ -1982,12 +2079,21 @@ const selectOrder = async (order, event) => {
         0
       );
 
-      const goalForThisOrder = getStoredAgentGoal(selectedOrder.value, agentId)
+      const monthKey = assignmentMonthKey.value || currentMonthKey.value || currentMonthKeyForGoals
+      const explicitGoal = getStoredAgentGoalForMonth(selectedOrder.value, agentId, monthKey)
+      const goalForThisOrder = explicitGoal != null
+        ? explicitGoal
+        : getScaledAgentGoalForMonth(
+            selectedOrder.value,
+            agentId,
+            dailyLogs.value || [],
+            monthKey
+          )
       const rateForThisOrder = getStoredAgentRate(selectedOrder.value, agentId)
       const view = getCampaignMonthView(
         selectedOrder.value,
         dailyLogs.value || [],
-        currentMonthKey.value || currentMonthKeyForGoals,
+        monthKey,
         agentId
       )
 
@@ -2110,18 +2216,30 @@ const assignGoals = async () => {
   if (!selectedOrder.value) return;
   try {
     const summary = selectedOrder.value.agentSummary || [];
+    const isMultiMonthAssignment = selectedOrderMonthOptions.value.length > 1
+    if (isMultiMonthAssignment) flushAssignmentMonthGoals(assignmentMonthKey.value)
     const updatedOrder = {
       ...selectedOrder.value,
-      ...buildAssignmentWriteFields(summary),
+      ...buildAssignmentWriteFields(summary, {
+        monthKey: isMultiMonthAssignment ? assignmentMonthKey.value : '',
+        monthlyAgentGoals: selectedOrder.value.monthlyAgentGoals,
+      }),
     };
     // Send the update request
     console.log('Updating order with goals:', updatedOrder);
     await axios.put(`${urls.backEndURL}/orders/${selectedOrder.value._id}`, updatedOrder);
-    // Optionally refresh orders here if needed
+    const savedMonth = assignmentMonthKey.value
     await fetchAllData();
-     // Reselect the updated order from the new orders array
     const updated = orders.value.find(o => o._id === selectedOrder.value._id);
-    if (updated) selectedOrder.value = updated;
+    if (updated) {
+      await selectOrder(updated, { item: updated })
+      if (savedMonth && savedMonth !== assignmentMonthKey.value) {
+        skippingAssignmentMonthSwap.value = true
+        assignmentMonthKey.value = savedMonth
+        skippingAssignmentMonthSwap.value = false
+        applyAssignmentMonthToSummary(savedMonth)
+      }
+    }
   } catch (err) {
     console.error('Failed to update order:', err.response?.data || err.message);
     alert(t('assignGoals.failedToSaveGoals'));

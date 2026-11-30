@@ -231,7 +231,7 @@
         "caseName": "Tapauksen nimi",
         "orderId": "Tilaus-ID",
         "totalGoals": "Tavoitteet yhteensä",
-        "campaignGoal": "Kampanjatavoite (nykyinen/yhteensä)",
+        "campaignGoal": "Kampanjatavoite (nykyinen/yhteensä/jäljellä)",
         "campaignEstimatedRevenue": "Kampanjan arvioitu liikevaihto",
         "fees": "Maksut",
         "monthlyRevenue": "Kuukauden liikevaihto",
@@ -257,6 +257,8 @@
       "combineNoSiblings": "Tästä kampanjasta ei löytynyt muita kuukausikopioita.",
       "assignGoalsFor": "Määritä tavoitteet",
       "goalsRemainingToAssign": "Jaettavana olevat tavoitteet",
+      "assignmentMonth": "Kuukausi",
+      "remainingForLaterMonths": "Seuraaviin kuukausiin jäljellä: {amount} {unit}",
       "campaignWorkRemaining": "Kampanjassa jäljellä työtä: {amount} {unit}",
       "units": {
         "hours": "tuntia",

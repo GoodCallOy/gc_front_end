@@ -248,7 +248,7 @@
         "caseName": "Case Name",
         "orderId": "Order ID",
         "totalGoals": "Total Goals",
-        "campaignGoal": "Campaign goal (current/total)",
+        "campaignGoal": "Campaign goal (current/total/remaining)",
         "campaignEstimatedRevenue": "Campaign Estimated Revenue",
         "fees": "Fees",
         "monthlyRevenue": "Monthly Revenue",
@@ -274,6 +274,8 @@
       "combineNoSiblings": "No other monthly copies of this campaign were found.",
       "assignGoalsFor": "Assign Goals for",
       "goalsRemainingToAssign": "Goals remaining to assign",
+      "assignmentMonth": "Month",
+      "remainingForLaterMonths": "{amount} {unit} left to add in later months",
       "campaignWorkRemaining": "{amount} {unit} left to work in the campaign",
       "units": {
         "hours": "hours",

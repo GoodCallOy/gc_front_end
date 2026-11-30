@@ -13,7 +13,7 @@
  * - Personal units = that agent's completed units in that calendar month
  *
  * Stored fields on the order document are implementation details:
- * monthlyGoal / totalQuantity, agentGoals, agentRates / agentPrices,
+ * monthlyGoal / totalQuantity, agentGoals, monthlyAgentGoals, agentRates / agentPrices,
  * agentAssignments, assignedCallers, campaignGoal, monthlyOrderStatus.
  */
 
@@ -21,8 +21,12 @@ export {
   assignedCallerId,
   assignedCallerIds,
   getStoredAgentGoal,
+  getStoredAgentGoalForMonth,
   getStoredAgentRate,
   getDistributedAssignedGoals,
+  getMonthlyAgentGoalsMap,
+  mergeMonthlyAgentGoals,
+  getUnplannedCampaignUnits,
   getOrderMonthGoalUnits,
   getScaledAgentGoalForMonth,
   getAssignableGoalCap,
@@ -58,6 +62,7 @@ import {
   getCampaignRemainingUnits,
   resolveCampaignGoalUnits,
   sumOrderUnitsInMonth,
+  mergeMonthlyAgentGoals,
 } from '@/js/statsUtils.js'
 
 export function isAgentAssignedToOrder(order, agentId) {
@@ -173,9 +178,9 @@ export function getOrderAssignmentSnapshot(order) {
 
 /**
  * Write shape Assign Goals saves: agentGoals / agentRates / agentPrices / agentAssignments
- * for the callers actually on the order.
+ * for the callers actually on the order. Multi-month also writes monthlyAgentGoals[monthKey].
  */
-export function buildAssignmentWriteFields(rows = []) {
+export function buildAssignmentWriteFields(rows = [], options = {}) {
   const list = (rows || [])
     .map((r) => ({
       id: String(r?.id ?? r?._id ?? ''),
@@ -184,10 +189,19 @@ export function buildAssignmentWriteFields(rows = []) {
       rate: Number(r?.rate ?? r?.rateForThisOrder) || 0,
     }))
     .filter((r) => r.id)
-  return {
+  const fields = {
     agentGoals: Object.fromEntries(list.map((r) => [r.id, r.goal])),
     agentRates: Object.fromEntries(list.map((r) => [r.id, r.rate])),
     agentPrices: Object.fromEntries(list.map((r) => [r.id, r.rate])),
     agentAssignments: list,
   }
+  const monthKey = String(options.monthKey || '').slice(0, 7)
+  if (monthKey) {
+    fields.monthlyAgentGoals = mergeMonthlyAgentGoals(
+      options.monthlyAgentGoals,
+      monthKey,
+      Object.fromEntries(list.map((r) => [r.id, r.goal]))
+    )
+  }
+  return fields
 }

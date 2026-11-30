@@ -86,6 +86,71 @@ export function getDistributedAssignedGoals(order) {
   return Object.values(goals).reduce((sum, val) => sum + (Number(val) || 0), 0)
 }
 
+export function getMonthlyAgentGoalsMap(order) {
+  return recordToObject(order?.monthlyAgentGoals)
+}
+
+function sumAgentGoalMap(monthGoals, order) {
+  const map = recordToObject(monthGoals)
+  const ids = assignedCallerIds(order)
+  const keys = ids.length ? ids : Object.keys(map)
+  return roundTo2Decimals(keys.reduce((sum, id) => sum + (Number(map[id]) || 0), 0))
+}
+
+/** Explicit per-month assignment, or null if that month was never saved. */
+export function getStoredAgentGoalForMonth(order, agentId, monthKey) {
+  const key = String(monthKey || '').slice(0, 7)
+  if (!key) return null
+  const byMonth = getMonthlyAgentGoalsMap(order)
+  if (!Object.prototype.hasOwnProperty.call(byMonth, key)) return null
+  const monthGoals = recordToObject(byMonth[key])
+  const aid = String(agentId ?? '')
+  if (!aid) return 0
+  if (Object.prototype.hasOwnProperty.call(monthGoals, aid)) {
+    return Number(monthGoals[aid]) || 0
+  }
+  for (const [k, value] of Object.entries(monthGoals)) {
+    if (String(k) === aid) return Number(value) || 0
+  }
+  return 0
+}
+
+export function mergeMonthlyAgentGoals(existing, monthKey, goalsByAgent) {
+  const key = String(monthKey || '').slice(0, 7)
+  const next = { ...recordToObject(existing) }
+  if (!key) return next
+  next[key] = { ...recordToObject(goalsByAgent) }
+  return next
+}
+
+export function sumMonthlyAgentGoalsBeforeMonth(order, monthKey) {
+  const prefix = String(monthKey || '').slice(0, 7)
+  const byMonth = getMonthlyAgentGoalsMap(order)
+  let sum = 0
+  for (const [k, goals] of Object.entries(byMonth)) {
+    if (String(k).slice(0, 7) < prefix) sum += sumAgentGoalMap(goals, order)
+  }
+  return roundTo2Decimals(sum)
+}
+
+export function sumAllMonthlyAgentGoals(order, overlayMonthKey, overlayGoals) {
+  const byMonth = { ...getMonthlyAgentGoalsMap(order) }
+  const overlayKey = String(overlayMonthKey || '').slice(0, 7)
+  if (overlayKey) byMonth[overlayKey] = overlayGoals
+  let sum = 0
+  for (const goals of Object.values(byMonth)) {
+    sum += sumAgentGoalMap(goals, order)
+  }
+  return roundTo2Decimals(sum)
+}
+
+/** Campaign goal minus planned monthly assignments (optional live overlay for the month being edited). */
+export function getUnplannedCampaignUnits(order, overlayMonthKey, overlayGoals) {
+  const goal = resolveCampaignGoalUnits(order)
+  const assigned = sumAllMonthlyAgentGoals(order, overlayMonthKey, overlayGoals)
+  return Math.max(0, roundTo2Decimals((Number(goal) || 0) - assigned))
+}
+
 /**
  * Match a daily log to a campaign for month progress.
  * Copied / overlapping order rows for the same case are grouped into one
@@ -749,7 +814,10 @@ export function getAssignableGoalCap(order, dailyLogs, campaignGoal, monthKey) {
         order?.monthlyBreakdown
       )
     : getCampaignRemainingUnits(order, dailyLogs, goal, order?.monthlyBreakdown)
-  return remaining
+  const key = String(monthKey || '').slice(0, 7)
+  if (!key || !Object.keys(getMonthlyAgentGoalsMap(order)).length) return remaining
+  const plannedCap = Math.max(0, roundTo2Decimals(goal - sumMonthlyAgentGoalsBeforeMonth(order, key)))
+  return roundTo2Decimals(Math.min(remaining, plannedCap))
 }
 
 /** Campaign-lifetime unit goal (falls back to monthly/assigned total). */
@@ -838,6 +906,9 @@ export function getScaledAgentGoalForMonth(order, agentId, dailyLogs = [], month
 
   const leftover = Number(getTeamMonthProgress(order, dailyLogs || [], key).teamGoal) || 0
   if (leftover <= 0) return 0
+
+  const explicit = getStoredAgentGoalForMonth(order, aid, key)
+  if (explicit != null) return roundTo2Decimals(Math.min(explicit, leftover))
 
   const assignedTotal = getDistributedAssignedGoals(order)
   if (stored > 0 && assignedTotal > 0 && assignedTotal <= leftover + 0.009) {
