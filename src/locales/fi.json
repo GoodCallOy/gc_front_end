@@ -259,7 +259,8 @@
       "goalsRemainingToAssign": "Jaettavana olevat tavoitteet",
       "assignmentMonth": "Kuukausi",
       "remainingForLaterMonths": "Seuraaviin kuukausiin jäljellä: {amount} {unit}",
-      "campaignWorkRemaining": "Kampanjassa jäljellä työtä: {amount} {unit}",
+      "campaignWorkCompleted": "Kampanjassa tehty: {amount}/{total} {unit}",
+      "monthWorkRemaining": "Tässä kuussa jäljellä työtä: {amount} {unit}",
       "units": {
         "hours": "tuntia",
         "interviews": "haastattelua",

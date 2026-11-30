@@ -276,7 +276,8 @@
       "goalsRemainingToAssign": "Goals remaining to assign",
       "assignmentMonth": "Month",
       "remainingForLaterMonths": "{amount} {unit} left to add in later months",
-      "campaignWorkRemaining": "{amount} {unit} left to work in the campaign",
+      "campaignWorkCompleted": "{amount}/{total} {unit} done in the campaign",
+      "monthWorkRemaining": "{amount} {unit} left to work this month",
       "units": {
         "hours": "hours",
         "interviews": "interviews",

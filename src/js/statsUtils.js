@@ -152,6 +152,42 @@ export function getUnplannedCampaignUnits(order, overlayMonthKey, overlayGoals) 
 }
 
 /**
+ * Unused personal assignment that carries into monthKey for this agent only.
+ * monthlyAgentGoals values are extra hours for that month (not including leftover).
+ * Carried leftover = extras from earlier months − this agent's completed units before monthKey.
+ */
+export function getCarriedAssignmentIntoMonth(order, agentId, dailyLogs = [], monthKey = '') {
+  const aid = String(agentId ?? '')
+  const prefix = String(monthKey || '').slice(0, 7)
+  if (!order || !aid || prefix.length < 7) return 0
+  if (!orderSpansMultipleMonths(order) && !order?.isMultiMonth) return 0
+
+  const monthsBefore = getOrderMonths(order).filter((m) => String(m.monthKey) < prefix)
+  if (!monthsBefore.length) return 0
+
+  let assignedBefore = 0
+  let sawExplicit = false
+  for (const month of monthsBefore) {
+    const extra = getStoredAgentGoalForMonth(order, aid, month.monthKey)
+    if (extra != null) {
+      sawExplicit = true
+      assignedBefore += Number(extra) || 0
+    }
+  }
+
+  const priorCompleted = sumAgentCompletedUnitsBeforeMonthKey(order, aid, dailyLogs || [], prefix)
+  if (sawExplicit) {
+    return roundTo2Decimals(Math.max(0, assignedBefore - priorCompleted))
+  }
+
+  const stored = getStoredAgentGoal(order, aid)
+  if (stored > 0) {
+    return roundTo2Decimals(Math.max(0, stored - priorCompleted))
+  }
+  return 0
+}
+
+/**
  * Match a daily log to a campaign for month progress.
  * Copied / overlapping order rows for the same case are grouped into one
  * dashboard row, so a log that points at a sibling order id still counts
@@ -907,8 +943,14 @@ export function getScaledAgentGoalForMonth(order, agentId, dailyLogs = [], month
   const leftover = Number(getTeamMonthProgress(order, dailyLogs || [], key).teamGoal) || 0
   if (leftover <= 0) return 0
 
-  const explicit = getStoredAgentGoalForMonth(order, aid, key)
-  if (explicit != null) return roundTo2Decimals(Math.min(explicit, leftover))
+  const extra = getStoredAgentGoalForMonth(order, aid, key)
+  const carried = getCarriedAssignmentIntoMonth(order, aid, dailyLogs || [], key)
+  if (extra != null) {
+    return roundTo2Decimals(Math.min((Number(extra) || 0) + carried, leftover))
+  }
+  if (Object.keys(getMonthlyAgentGoalsMap(order)).length) {
+    return roundTo2Decimals(Math.min(carried, leftover))
+  }
 
   const assignedTotal = getDistributedAssignedGoals(order)
   if (stored > 0 && assignedTotal > 0 && assignedTotal <= leftover + 0.009) {

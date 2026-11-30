@@ -27,6 +27,7 @@ export {
   getMonthlyAgentGoalsMap,
   mergeMonthlyAgentGoals,
   getUnplannedCampaignUnits,
+  getCarriedAssignmentIntoMonth,
   getOrderMonthGoalUnits,
   getScaledAgentGoalForMonth,
   getAssignableGoalCap,
@@ -60,10 +61,13 @@ import {
   getScaledAgentGoalForMonth,
   getTeamMonthProgress,
   getCampaignRemainingUnits,
+  getCampaignCompletedUnits,
   resolveCampaignGoalUnits,
   sumOrderUnitsInMonth,
   mergeMonthlyAgentGoals,
+  recordToObject,
 } from '@/js/statsUtils.js'
+import { roundTo2Decimals } from '@/js/formatNumbers.js'
 
 export function isAgentAssignedToOrder(order, agentId) {
   const aid = String(agentId ?? '')
@@ -112,15 +116,22 @@ export function getCampaignMonthView(order, dailyLogs = [], monthKey = '', agent
     campaignGoal,
     team.monthlyBreakdown
   )
+  const campaignCompleted = getCampaignCompletedUnits(
+    order,
+    dailyLogs || [],
+    team.monthlyBreakdown
+  )
 
   const view = {
     monthKey: key,
     isMultiMonth: Boolean(team.isMultiMonth),
     campaignGoal,
+    campaignCompleted,
     campaignRemaining,
     monthlyGoal: getOrderMonthGoalUnits(order),
     teamGoal,
     teamUnits,
+    monthRemaining: Math.max(0, roundTo2Decimals(teamGoal - teamUnits)),
     monthlyBreakdown: team.monthlyBreakdown,
     pricePerUnit,
     teamRevenue: teamUnits * pricePerUnit,
@@ -197,10 +208,13 @@ export function buildAssignmentWriteFields(rows = [], options = {}) {
   }
   const monthKey = String(options.monthKey || '').slice(0, 7)
   if (monthKey) {
+    const extras = recordToObject(options.monthlyAgentGoals)[monthKey]
     fields.monthlyAgentGoals = mergeMonthlyAgentGoals(
       options.monthlyAgentGoals,
       monthKey,
-      Object.fromEntries(list.map((r) => [r.id, r.goal]))
+      extras && Object.keys(extras).length
+        ? extras
+        : Object.fromEntries(list.map((r) => [r.id, r.goal]))
     )
   }
   return fields
