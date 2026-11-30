@@ -936,37 +936,134 @@ export function getTeamMonthProgress(order, dailyLogs = [], monthKey = '') {
 export function getScaledAgentGoalForMonth(order, agentId, dailyLogs = [], monthKey = '') {
   const aid = String(agentId ?? '')
   const stored = getStoredAgentGoal(order, aid)
-  if (!orderSpansMultipleMonths(order) && !order?.isMultiMonth) return stored
   const key = String(monthKey || '').slice(0, 7)
-  if (key.length < 7) return stored
+  const unitsThisMonth = key.length >= 7
+    ? sumOrderUnitsInMonth(order, dailyLogs || [], key, aid)
+    : 0
+  const atLeastWorked = (goal) => roundTo2Decimals(Math.max(Number(goal) || 0, unitsThisMonth))
+
+  if (!orderSpansMultipleMonths(order) && !order?.isMultiMonth) return atLeastWorked(stored)
+  if (key.length < 7) return atLeastWorked(stored)
 
   const leftover = Number(getTeamMonthProgress(order, dailyLogs || [], key).teamGoal) || 0
-  if (leftover <= 0) return 0
+  if (leftover <= 0) return atLeastWorked(0)
 
   const extra = getStoredAgentGoalForMonth(order, aid, key)
   const carried = getCarriedAssignmentIntoMonth(order, aid, dailyLogs || [], key)
   if (extra != null) {
-    return roundTo2Decimals(Math.min((Number(extra) || 0) + carried, leftover))
+    return atLeastWorked(Math.min((Number(extra) || 0) + carried, leftover))
   }
   if (Object.keys(getMonthlyAgentGoalsMap(order)).length) {
-    return roundTo2Decimals(Math.min(carried, leftover))
+    return atLeastWorked(Math.min(carried, leftover))
   }
 
   const assignedTotal = getDistributedAssignedGoals(order)
   if (stored > 0 && assignedTotal > 0 && assignedTotal <= leftover + 0.009) {
-    return roundTo2Decimals(Math.min(stored, leftover))
+    return atLeastWorked(Math.min(stored, leftover))
   }
 
   if (stored > 0) {
     const prior = sumAgentCompletedUnitsBeforeMonthKey(order, aid, dailyLogs || [], key)
     const personalRemaining = roundTo2Decimals(Math.max(0, stored - prior))
     if (personalRemaining > 0) {
-      return roundTo2Decimals(Math.min(personalRemaining, leftover))
+      return atLeastWorked(Math.min(personalRemaining, leftover))
     }
   }
 
   const ids = assignedCallerIds(order)
   const isSoloAssigned = ids.length === 1 && (ids[0] === aid || stored <= 0)
-  if (isSoloAssigned) return roundTo2Decimals(leftover)
-  return 0
+  if (isSoloAssigned) return atLeastWorked(leftover)
+  return atLeastWorked(0)
+}
+
+/**
+ * Fill missing monthlyAgentGoals from current leftover / assignment data
+ * so Assign Goals month forms show the same numbers as My results.
+ * Existing saved months are left unchanged. Extras are stored without
+ * carried leftover so later months still auto-add unused hours.
+ */
+export function hydrateMonthlyAgentGoals(order, dailyLogs = []) {
+  if (!order) return order
+  if (!orderSpansMultipleMonths(order) && !order?.isMultiMonth) return order
+  const months = getOrderMonths(order)
+  const ids = assignedCallerIds(order)
+  if (!months.length || !ids.length) return order
+
+  let map = { ...getMonthlyAgentGoalsMap(order) }
+  const working = { ...order, monthlyAgentGoals: map }
+  let changed = false
+
+  for (const month of months) {
+    const key = String(month.monthKey || '').slice(0, 7)
+    if (!key || Object.prototype.hasOwnProperty.call(map, key)) continue
+    const extras = {}
+    for (const id of ids) {
+      const total = getScaledAgentGoalForMonth(working, id, dailyLogs || [], key)
+      const carried = getCarriedAssignmentIntoMonth(working, id, dailyLogs || [], key)
+      extras[String(id)] = Math.max(0, roundTo2Decimals((Number(total) || 0) - carried))
+    }
+    map = { ...map, [key]: extras }
+    working.monthlyAgentGoals = map
+    changed = true
+  }
+
+  if (!changed) return order
+  return { ...working, monthlyAgentGoals: map }
+}
+
+export function sumMonthlyAgentGoalsAfterMonth(order, monthKey) {
+  const prefix = String(monthKey || '').slice(0, 7)
+  const byMonth = getMonthlyAgentGoalsMap(order)
+  let sum = 0
+  for (const [k, goals] of Object.entries(byMonth)) {
+    if (String(k).slice(0, 7) > prefix) sum += sumAgentGoalMap(goals, order)
+  }
+  return roundTo2Decimals(sum)
+}
+
+/**
+ * Campaign work still left after this month's logs, minus extras already
+ * saved on later months. Allows negatives when later months are over-assigned.
+ */
+export function getUnplannedUnitsForLaterMonths(order, dailyLogs, monthKey) {
+  const key = String(monthKey || '').slice(0, 7)
+  const goal = resolveCampaignGoalUnits(order)
+  const team = getTeamMonthProgress(order, dailyLogs || [], key)
+  const row = Array.isArray(team.monthlyBreakdown)
+    ? team.monthlyBreakdown.find((m) => String(m.monthKey) === key)
+    : null
+  const remainingAfter = row
+    ? Number(row.remainingAfter) || 0
+    : getCampaignRemainingUnits(order, dailyLogs || [], goal, team.monthlyBreakdown)
+  return roundTo2Decimals(remainingAfter - sumMonthlyAgentGoalsAfterMonth(order, key))
+}
+
+/**
+ * Units still free to assign: campaign leftover after logs, minus unused
+ * assignment still sitting on agents this month.
+ * 6 done of 10 with assignment already used → 4 left, not 6.
+ */
+export function getRemainingToAssignUnits(order, dailyLogs, monthKey, liveGoalsByAgent) {
+  const goal = resolveCampaignGoalUnits(order)
+  const remainingWork = getCampaignRemainingUnits(
+    order,
+    dailyLogs || [],
+    goal,
+    order?.monthlyBreakdown
+  )
+  const key = String(monthKey || '').slice(0, 7)
+  const logs = dailyLogs || []
+  const live = liveGoalsByAgent && typeof liveGoalsByAgent === 'object' ? liveGoalsByAgent : null
+  const ids = assignedCallerIds(order)
+  const agentIds = ids.length ? ids : Object.keys(live || {})
+  let unused = 0
+  for (const id of agentIds) {
+    const aid = String(id)
+    const assigned = live && Object.prototype.hasOwnProperty.call(live, aid)
+      ? Number(live[aid]) || 0
+      : getScaledAgentGoalForMonth(order, aid, logs, key)
+    const done = key.length >= 7 ? sumOrderUnitsInMonth(order, logs, key, aid) : 0
+    unused += Math.max(0, assigned - done)
+  }
+  return roundTo2Decimals(remainingWork - unused)
 }

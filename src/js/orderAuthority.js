@@ -27,7 +27,10 @@ export {
   getMonthlyAgentGoalsMap,
   mergeMonthlyAgentGoals,
   getUnplannedCampaignUnits,
+  getUnplannedUnitsForLaterMonths,
+  getRemainingToAssignUnits,
   getCarriedAssignmentIntoMonth,
+  hydrateMonthlyAgentGoals,
   getOrderMonthGoalUnits,
   getScaledAgentGoalForMonth,
   getAssignableGoalCap,
@@ -132,6 +135,13 @@ export function getCampaignMonthView(order, dailyLogs = [], monthKey = '', agent
     teamGoal,
     teamUnits,
     monthRemaining: Math.max(0, roundTo2Decimals(teamGoal - teamUnits)),
+    remainingAfter: (() => {
+      const row = Array.isArray(team.monthlyBreakdown)
+        ? team.monthlyBreakdown.find((m) => String(m.monthKey) === key)
+        : null
+      const after = Number(row?.remainingAfter)
+      return Number.isFinite(after) ? after : campaignRemaining
+    })(),
     monthlyBreakdown: team.monthlyBreakdown,
     pricePerUnit,
     teamRevenue: teamUnits * pricePerUnit,
