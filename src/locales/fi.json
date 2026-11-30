@@ -257,6 +257,13 @@
       "combineNoSiblings": "Tästä kampanjasta ei löytynyt muita kuukausikopioita.",
       "assignGoalsFor": "Määritä tavoitteet",
       "goalsRemainingToAssign": "Jaettavana olevat tavoitteet",
+      "campaignWorkRemaining": "Kampanjassa jäljellä työtä: {amount} {unit}",
+      "units": {
+        "hours": "tuntia",
+        "interviews": "haastattelua",
+        "meetings": "tapaamista",
+        "a-leads": "A-leadiä"
+      },
       "goalsRemainingTooltip": "Saatavilla muille agenteille poistettaessa tavoitteita",
       "noOrderSelected": "Ei valittua tilausta",
       "noAgentsAssigned": "Tälle tilaukselle ei ole määritetty agentteja.",

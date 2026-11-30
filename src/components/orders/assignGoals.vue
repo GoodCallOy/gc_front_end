@@ -377,13 +377,21 @@
             {{ t('assignGoals.assignGoalsFor') }} ({{ selectedOrder && selectedOrder.caseName || t('assignGoals.noOrderSelected') }})
           </h3>
           <v-alert
-            v-if="selectedOrder && selectedOrderRemainingGoals > 0"
+            v-if="selectedOrder"
             type="info"
             variant="tonal"
             density="compact"
             class="mb-0"
           >
-            {{ t('assignGoals.goalsRemainingToAssign') }}: <strong>{{ formatStatNumber(selectedOrderRemainingGoals) }}</strong>
+            <div v-if="selectedOrderRemainingGoals > 0">
+              {{ t('assignGoals.goalsRemainingToAssign') }}: <strong>{{ formatStatNumber(selectedOrderRemainingGoals) }}</strong>
+            </div>
+            <div>
+              {{ t('assignGoals.campaignWorkRemaining', {
+                amount: formatStatNumber(selectedOrderCampaignRemaining),
+                unit: selectedOrderUnitLabel,
+              }) }}
+            </div>
           </v-alert>
         </div>
 
@@ -1202,6 +1210,20 @@ const selectedOrderRemainingGoals = computed(() => {
   }
   return Math.max(0, total - distributed);
 });
+
+const selectedOrderCampaignRemaining = computed(() => {
+  const ord = selectedOrder.value
+  if (!ord) return 0
+  const view = getCampaignMonthView(ord, dailyLogs.value || [], currentMonthKey.value)
+  return Number(view.campaignRemaining) || 0
+})
+
+const selectedOrderUnitLabel = computed(() => {
+  const unit = String(selectedOrder.value?.caseUnit || 'hours').toLowerCase()
+  const key = `assignGoals.units.${unit}`
+  const translated = t(key)
+  return translated === key ? unit : translated
+})
 
 const selectOrderForEdit = (item) => {
   openEditOrderModal(item)

@@ -135,7 +135,12 @@
             {{ t('ordersDashboard.charts.revenueByCaseType') }}
           </v-card-title>
           <v-card-text class="chart-wrap donut-wrap">
-            <Doughnut v-if="donutData.labels.length" :data="donutData" :options="donutOptions" />
+            <Doughnut
+              v-if="donutData.labels.length"
+              :key="donutChartKey"
+              :data="donutData"
+              :options="donutOptions"
+            />
             <div v-else class="text-medium-emphasis text-body-2 pa-4">{{ t('ordersDashboard.charts.noData') }}</div>
           </v-card-text>
         </v-card>
@@ -150,7 +155,12 @@
               class="horizontal-scroll"
               :style="{ height: horizontalBarHeight + 'px' }"
             >
-              <Bar v-if="horizontalBarData.labels.length" :data="horizontalBarData" :options="horizontalBarOptions" />
+              <Bar
+                v-if="horizontalBarData.labels.length"
+                :key="revenueByCaseChartKey"
+                :data="horizontalBarData"
+                :options="horizontalBarOptions"
+              />
               <div v-else class="text-medium-emphasis text-body-2 pa-4">{{ t('ordersDashboard.charts.noData') }}</div>
             </div>
           </v-card-text>
@@ -173,7 +183,7 @@
           >
             <div class="text-caption font-weight-bold mb-2 text-center">{{ facet.caseType }}</div>
             <div class="facet-chart-height">
-              <Bar :data="facet.data" :options="facet.options" />
+              <Bar :key="`facet-${facet.caseType}-${chartsMonthKey}`" :data="facet.data" :options="facet.options" />
             </div>
           </v-col>
           <v-col
@@ -186,7 +196,7 @@
               {{ t('ordersDashboard.charts.revenueOverWeeksCombined') }}
             </div>
             <div class="facet-chart-height">
-              <Bar :data="combinedFacetChart.data" :options="combinedFacetChart.options" />
+              <Bar :key="`facet-combined-inline-${chartsMonthKey}`" :data="combinedFacetChart.data" :options="combinedFacetChart.options" />
             </div>
           </v-col>
         </v-row>
@@ -196,7 +206,7 @@
               {{ t('ordersDashboard.charts.revenueOverWeeksCombined') }}
             </div>
             <div class="facet-chart-height combined-facet-chart">
-              <Bar :data="combinedFacetChart.data" :options="combinedFacetChart.options" />
+              <Bar :key="`facet-combined-${chartsMonthKey}`" :data="combinedFacetChart.data" :options="combinedFacetChart.options" />
             </div>
           </v-col>
         </v-row>
@@ -230,7 +240,6 @@ import {
   getCampaignMonthView,
   getLogCompletedUnits,
   logMatchesOrderForMonthRevenue,
-  estimatedRevenueEurosForCampaignGroup,
   groupOrderCampaignsForMonthView,
 } from '@/js/orderAuthority.js'
 import {
@@ -314,9 +323,11 @@ ChartJS.register(
   LinearScale,
   Tooltip,
   Legend,
-  ChartDataLabels,
-  stackedBarTotalsPlugin
+  ChartDataLabels
 )
+if (!ChartJS.registry?.plugins?.get?.('stackedBarTotals')) {
+  ChartJS.register(stackedBarTotalsPlugin)
+}
 
 const CHANNEL_COLORS = ['#26a69a', '#5d5d5d', '#ef5350', '#ffc107', '#7e57c2', '#42a5f5', '#8d6e63', '#ab47bc']
 
@@ -418,18 +429,26 @@ function revenueEligibleOrder(order) {
   return true
 }
 
+function monthViewForOrder(order, dailyLogs) {
+  if (!order || isOrderOnHold(order)) {
+    return { teamUnits: 0, teamRevenue: 0, teamGoal: 0, teamRevenueGoal: 0 }
+  }
+  try {
+    return getCampaignMonthView(order, dailyLogs || props.dailyLogs || [], chartMonthKey())
+  } catch (err) {
+    console.error('monthViewForOrder failed', order?.caseName, err)
+    return { teamUnits: 0, teamRevenue: 0, teamGoal: 0, teamRevenueGoal: 0 }
+  }
+}
+
+const chartsMonthKey = computed(() => chartMonthKey() || 'none')
+
 function computeOrderQuantity(order, dailyLogs) {
-  if (!order || isOrderOnHold(order)) return 0
-  return Number(getCampaignMonthView(order, dailyLogs, chartMonthKey()).teamUnits) || 0
+  return Number(monthViewForOrder(order, dailyLogs).teamUnits) || 0
 }
 
 function computeOrderRevenue(order, dailyLogs) {
-  if (!order || isOrderOnHold(order)) return 0
-  return Number(getCampaignMonthView(order, dailyLogs, chartMonthKey()).teamRevenue) || 0
-}
-
-function estimatedRevenueForOrder(order) {
-  return estimatedRevenueEurosForCampaignGroup([order], order, props.currentDateRange)
+  return Number(monthViewForOrder(order, dailyLogs).teamRevenue) || 0
 }
 
 const eligibleOrders = computed(() => (props.orders || []).filter(eligibleOrder))
@@ -448,12 +467,9 @@ const revenueEligibleGroups = computed(() => {
 const revenueByCaseType = computed(() => {
   const map = new Map()
   if (!hasSelectedMonth.value) return map
-  for (const { orders, representative } of revenueEligibleGroups.value) {
+  for (const { representative } of revenueEligibleGroups.value) {
     const type = representative?.caseType || t('ordersDashboard.unspecified')
-    const rev = orders.reduce(
-      (sum, order) => sum + computeOrderRevenue(order, props.dailyLogs),
-      0
-    )
+    const rev = Number(monthViewForOrder(representative).teamRevenue) || 0
     map.set(type, (map.get(type) || 0) + rev)
   }
   return map
@@ -691,24 +707,19 @@ const donutOptions = computed(() => ({
 const revenueByCaseRows = computed(() => {
   if (!hasSelectedMonth.value) return []
   const rows = revenueEligibleGroups.value
-    .map(({ orders, representative }) => ({
-      name: representative?.caseName || '—',
-      type: representative?.caseType || t('ordersDashboard.unspecified'),
-      revenue: orders.reduce(
-        (sum, order) => sum + computeOrderRevenue(order, props.dailyLogs),
-        0
-      ),
-      estimatedRevenue: estimatedRevenueEurosForCampaignGroup(
-        orders,
-        representative,
-        props.currentDateRange
-      ),
-    }))
-    .map((row) => ({
-      ...row,
-      remainingRevenue: Math.max(0, row.estimatedRevenue - row.revenue),
-      displayTotal: Math.max(row.revenue, row.estimatedRevenue),
-    }))
+    .map(({ representative }) => {
+      const view = monthViewForOrder(representative)
+      const revenue = Number(view.teamRevenue) || 0
+      const estimatedRevenue = Number(view.teamRevenueGoal) || 0
+      return {
+        name: representative?.caseName || '—',
+        type: representative?.caseType || t('ordersDashboard.unspecified'),
+        revenue,
+        estimatedRevenue,
+        remainingRevenue: Math.max(0, estimatedRevenue - revenue),
+        displayTotal: Math.max(revenue, estimatedRevenue),
+      }
+    })
     .filter((r) => r.revenue > 0 || r.remainingRevenue > 0)
     .sort((a, b) => b.displayTotal - a.displayTotal)
 
@@ -738,6 +749,11 @@ const horizontalBarData = computed(() => {
     ],
   }
 })
+
+const donutChartKey = computed(() => `donut-${chartsMonthKey.value}-${donutData.value.labels.join('|')}`)
+const revenueByCaseChartKey = computed(
+  () => `rev-case-${chartsMonthKey.value}-${horizontalBarData.value.labels.join('|')}`
+)
 
 const horizontalBarHeight = computed(() => {
   const n = revenueByCaseRows.value.length || 0

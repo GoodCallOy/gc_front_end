@@ -274,6 +274,13 @@
       "combineNoSiblings": "No other monthly copies of this campaign were found.",
       "assignGoalsFor": "Assign Goals for",
       "goalsRemainingToAssign": "Goals remaining to assign",
+      "campaignWorkRemaining": "{amount} {unit} left to work in the campaign",
+      "units": {
+        "hours": "hours",
+        "interviews": "interviews",
+        "meetings": "meetings",
+        "a-leads": "A-leads"
+      },
       "goalsRemainingTooltip": "Available to give to other agents when you remove goals",
       "noOrderSelected": "No order selected",
       "noAgentsAssigned": "No agents assigned to this order.",

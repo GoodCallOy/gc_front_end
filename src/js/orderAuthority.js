@@ -55,6 +55,7 @@ import {
   getOrderMonthGoalUnits,
   getScaledAgentGoalForMonth,
   getTeamMonthProgress,
+  getCampaignRemainingUnits,
   resolveCampaignGoalUnits,
   sumOrderUnitsInMonth,
 } from '@/js/statsUtils.js'
@@ -100,11 +101,18 @@ export function getCampaignMonthView(order, dailyLogs = [], monthKey = '', agent
   const campaignGoal = Number(team.campaignGoal) || getCampaignGoalUnits(order)
   const teamGoal = Number(team.teamGoal) || 0
   const teamUnits = Number(team.teamUnits) || 0
+  const campaignRemaining = getCampaignRemainingUnits(
+    order,
+    dailyLogs || [],
+    campaignGoal,
+    team.monthlyBreakdown
+  )
 
   const view = {
     monthKey: key,
     isMultiMonth: Boolean(team.isMultiMonth),
     campaignGoal,
+    campaignRemaining,
     monthlyGoal: getOrderMonthGoalUnits(order),
     teamGoal,
     teamUnits,
